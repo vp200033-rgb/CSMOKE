@@ -28,6 +28,8 @@ export class Lineup {
    * @param {string} [params.site] 'A', 'B' lub 'MID'
    * @param {string[]} [params.steps] Lista kroków wykonania
    * @param {string} [params.bindRecommendation] Zalecany bind CS2
+   * @param {number} [params.startWx] Współrzędne świata CS2 pozycji stania (getpos): startWx/Wy/Wz, startPitch, startYaw
+   * @param {number} [params.endWx] Współrzędne świata CS2 punktu lądowania: endWx/Wy/Wz
    */
   constructor({
     id,
@@ -49,7 +51,9 @@ export class Lineup {
     side = 'T',
     site = 'MID',
     steps = [],
-    bindRecommendation = 'bind "c" "+jump; -attack; -attack2"'
+    bindRecommendation = 'bind "c" "+jump; -attack; -attack2"',
+    startWx = null, startWy = null, startWz = null, startPitch = null, startYaw = null,
+    endWx = null, endWy = null, endWz = null
   }) {
     this.id = id;
     this.mapId = mapId;
@@ -76,6 +80,17 @@ export class Lineup {
     this.site = site;
     this.steps = Array.isArray(steps) ? steps : [];
     this.bindRecommendation = bindRecommendation;
+
+    // Opcjonalne współrzędne świata CS2 (z komendy getpos). Procenty startX/startY/endX/endY zostają do rysowania na radarze.
+    const optNum = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v))) ? null : Number(v);
+    this.startWx = optNum(startWx);
+    this.startWy = optNum(startWy);
+    this.startWz = optNum(startWz);
+    this.startPitch = optNum(startPitch);
+    this.startYaw = optNum(startYaw);
+    this.endWx = optNum(endWx);
+    this.endWy = optNum(endWy);
+    this.endWz = optNum(endWz);
   }
 
   /**
@@ -95,6 +110,7 @@ export class Lineup {
    * Zapisanie / aktualizacja lineupu (zgodnie z UML save(): void)
    */
   save() {
+    if (!Lineup.persistLocally) return; // tryb z bazą SQL: nic nie dublujemy w localStorage
     try {
       const storedLineups = JSON.parse(localStorage.getItem('cs2_custom_lineups') || '[]');
       const index = storedLineups.findIndex(l => l.id === this.id);
@@ -130,6 +146,7 @@ export class Lineup {
    * Usunięcie lineupu (zgodnie z UML delete(): void)
    */
   delete() {
+    if (!Lineup.persistLocally) return;
     try {
       const storedLineups = JSON.parse(localStorage.getItem('cs2_custom_lineups') || '[]');
       const filtered = storedLineups.filter(l => l.id !== this.id);
@@ -139,3 +156,6 @@ export class Lineup {
     }
   }
 }
+
+// Czy lineupy mają być dublowane w localStorage (true w trybie offline, false gdy działa baza SQL)
+Lineup.persistLocally = true;

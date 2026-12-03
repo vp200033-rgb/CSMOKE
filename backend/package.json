@@ -1,0 +1,28 @@
+{
+  "name": "cs2lineups-backend",
+  "version": "1.0.0",
+  "description": "Backend REST API dla aplikacji CS2 Tactical Lineups Database",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "init-db": "node init_db.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.19.2",
+    "sqlite3": "^5.1.7"
+  },
+  "optionalDependencies": {
+    "pg": "^8.11.5"
+  },
+  "keywords": [
+    "cs2",
+    "lineups",
+    "database",
+    "express",
+    "sqlite",
+    "postgresql"
+  ],
+  "author": "CS2 Lineups Team",
+  "license": "ISC"
+}

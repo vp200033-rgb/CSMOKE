@@ -17,6 +17,7 @@ import {
 } from './models/enums.js?v=20261119_02';
 import { StorageService } from './services/storageService.js?v=20261119_02';
 import { sound } from './services/audioService.js?v=20261119_02';
+import { CoordService } from './services/coordService.js?v=20261203_01';
 
 // Słownik grafik logo map (zgodnie z plikami _logo w folderze mapy)
 export const MAP_LOGOS = Object.freeze({
@@ -48,6 +49,13 @@ export function getMapLogo(mapItem) {
     }
   }
   return 'mapy/dust2_logo.png';
+}
+
+// Zabezpieczenie przed wstrzyknięciem HTML (XSS) - treści wpisane przez użytkowników
+export function esc(value) {
+  return String(value === undefined || value === null ? '' : value)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
 class CS2LineupApp {
@@ -83,14 +91,24 @@ class CS2LineupApp {
       startX: null,
       startY: null,
       endX: null,
-      endY: null
+      endY: null,
+      startW: null, // współrzędne świata z getpos {x,y,z,pitch,yaw}
+      endW: null,
+      source: null  // 'getpos' | 'click' - skąd pochodzą procenty na radarze
     };
+
+    // Stan kalibracji mapy (panel dla admina)
+    this.calib = { active: false, points: [], pendingWorld: null, result: null };
   }
 
   async init() {
-    // 1. Inicjalizacja aktywnego użytkownika
+    // 0. Wykrycie backendu (baza SQL) i przywrócenie sesji z tokenu
+    const conn = await StorageService.init();
+
+    // 1. Inicjalizacja aktywnego użytkownika (null = Gość)
     this.currentUser = StorageService.getCurrentUser();
     this.renderUserAuthPanel();
+    this.renderDbStatusBadge(conn);
 
     // 2. Pobranie map i lineupów
     this.maps = StorageService.getMaps();
@@ -104,6 +122,8 @@ class CS2LineupApp {
     // 4. Podpięcie zdarzeń nawigacji i interakcji
     this.setupEventListeners();
     this.setupAuthModal();
+    this.setupCoordTools();
+    this.setupUsersPanel();
 
     console.log('CS2 Lineups zainicjalizowane pomyślnie. Załadowano map:', this.maps.length, 'lineupów:', loadedLineups.length);
   }
@@ -284,33 +304,17 @@ class CS2LineupApp {
     });
 
     // Przyciski akcji Moderacji w modalu
-    document.getElementById('modalApproveBtn').addEventListener('click', () => {
-      if (this.activeLineup) {
-        this.lineupManager.verifyLineup(this.activeLineup.id, Status.APPROVED, this.currentUser);
-        StorageService.persistLineup(this.activeLineup);
+    document.getElementById('modalApproveBtn').addEventListener('click', async () => {
+      if (this.activeLineup && await this.changeLineupStatus(this.activeLineup, Status.APPROVED)) {
         sound.playSelect();
         this.renderLineupModal(this.activeLineup);
-        this.renderAdminTable();
-        this.updateAdminVisibility();
-        if (this.currentMap) {
-          this.renderRadarMarkers();
-          this.renderSidebarList();
-        }
       }
     });
 
-    document.getElementById('modalRejectBtn').addEventListener('click', () => {
-      if (this.activeLineup) {
-        this.lineupManager.verifyLineup(this.activeLineup.id, Status.REJECTED, this.currentUser);
-        StorageService.persistLineup(this.activeLineup);
+    document.getElementById('modalRejectBtn').addEventListener('click', async () => {
+      if (this.activeLineup && await this.changeLineupStatus(this.activeLineup, Status.REJECTED)) {
         sound.playBack();
         this.renderLineupModal(this.activeLineup);
-        this.renderAdminTable();
-        this.updateAdminVisibility();
-        if (this.currentMap) {
-          this.renderRadarMarkers();
-          this.renderSidebarList();
-        }
       }
     });
 
@@ -321,17 +325,11 @@ class CS2LineupApp {
       const id = this.activeLineup.id;
 
       if (confirm(`Czy na pewno chcesz bezpowrotnie usunąć lineup:\n"${title}"?`)) {
-        await StorageService.deleteLineup(id);
-        this.lineupManager.deleteLineup(id);
-        sound.playBack();
-        this.closeLineupModal();
-        if (this.currentMap) {
-          this.renderRadarMarkers();
-          this.renderSidebarList();
+        if (await this.removeLineup(id)) {
+          sound.playBack();
+          this.closeLineupModal();
+          alert(`Lineup "${title}" został pomyślnie usunięty.`);
         }
-        this.renderAdminTable();
-        this.updateAdminVisibility();
-        alert(`Lineup "${title}" został pomyślnie usunięty.`);
       }
     });
 
@@ -358,6 +356,7 @@ class CS2LineupApp {
         this.pickingState.startY = null;
         this.pickingState.endX = null;
         this.pickingState.endY = null;
+        this.pickingState.source = null;
 
         const banner = document.getElementById('radarPickingBanner');
         const text = document.getElementById('radarPickingText');
@@ -377,6 +376,7 @@ class CS2LineupApp {
         const banner = document.getElementById('radarPickingBanner');
         if (banner) banner.style.display = 'none';
         document.getElementById('addLineupModal').classList.add('active');
+        this.updateGetposPreview(); // przywraca pozycje policzone z getpos, jeśli były wklejone
       });
     }
 
@@ -406,6 +406,7 @@ class CS2LineupApp {
         } else if (this.pickingState.step === 2) {
           this.pickingState.endX = roundedX;
           this.pickingState.endY = roundedY;
+          this.pickingState.source = 'click';
           this.pickingState.active = false;
           this.pickingState.step = 0;
           sound.playSmokeClick();
@@ -474,7 +475,7 @@ class CS2LineupApp {
       card.innerHTML = `
         <div class="player-avatar">${isAdmin ? '👑' : '🪖'}</div>
         <div class="player-info">
-          <span class="player-nickname">${this.currentUser.nickname}</span>
+          <span class="player-nickname">${esc(this.currentUser.nickname)}</span>
           <span class="player-rating-badge">${badgeText}</span>
         </div>
         <button class="auth-logout-btn" id="logoutBtn" title="Wyloguj się">🚪 Wyloguj</button>
@@ -484,13 +485,7 @@ class CS2LineupApp {
         sound.playBack();
         await StorageService.logout();
         this.currentUser = null;
-        this.renderUserAuthPanel();
-        this.updateAdminVisibility();
-        if (this.currentMap) {
-          this.renderRadarMarkers();
-          this.renderSidebarList();
-        }
-        this.renderAdminTable();
+        await this.afterSessionChange();
         alert('Zostałeś wylogowany. Przełączono w tryb Gościa (tylko przeglądanie).');
       });
 
@@ -582,12 +577,7 @@ class CS2LineupApp {
         sound.playSelect();
         this.currentUser = result.user;
         authModal.classList.remove('active');
-        this.renderUserAuthPanel();
-        if (this.currentMap) {
-          this.renderRadarMarkers();
-          this.renderSidebarList();
-        }
-        this.renderAdminTable();
+        await this.afterSessionChange();
         alert(`Zalogowano pomyślnie jako: ${result.user.nickname} (${result.user.isAdmin() ? 'Administrator' : 'Użytkownik'})!`);
       } else {
         sound.playBack();
@@ -622,12 +612,7 @@ class CS2LineupApp {
         sound.playSelect();
         this.currentUser = result.user;
         authModal.classList.remove('active');
-        this.renderUserAuthPanel();
-        if (this.currentMap) {
-          this.renderRadarMarkers();
-          this.renderSidebarList();
-        }
-        this.renderAdminTable();
+        await this.afterSessionChange();
         alert(`Gratulacje ${result.user.nickname}! Twoje konto zostało utworzone i jesteś zalogowany. Możesz teraz dodawać i zarządzać własnymi lineupami!`);
       } else {
         sound.playBack();
@@ -676,9 +661,18 @@ class CS2LineupApp {
       adminTab.innerHTML = `<span>🛡️</span> MODERACJA (ADMIN)${pendingCount > 0 ? `<span class="pending-count-badge">${pendingCount}</span>` : ''}`;
       adminTab.style.display = isAdmin ? 'inline-flex' : 'none';
     }
+    const usersTab = document.getElementById('tabUsers');
+    if (usersTab) usersTab.style.display = isAdmin ? 'inline-flex' : 'none';
+    const calibBtn = document.getElementById('calibToggleBtn');
+    if (calibBtn) calibBtn.style.display = isAdmin ? '' : 'none';
+    if (!isAdmin && this.calib && this.calib.active) this.closeCalibration();
   }
 
   switchView(viewId) {
+    // Panele administratora dostępne tylko dla zalogowanego Admina
+    if ((viewId === 'admin-view' || viewId === 'users-view') && !(this.currentUser && this.currentUser.isAdmin())) {
+      viewId = 'main-menu-view';
+    }
     const views = document.querySelectorAll('.view-section');
     views.forEach(v => v.classList.remove('active'));
 
@@ -698,6 +692,9 @@ class CS2LineupApp {
 
     if (viewId === 'admin-view') {
       this.renderAdminTable();
+    }
+    if (viewId === 'users-view') {
+      this.renderUsersTable();
     }
   }
 
@@ -723,7 +720,7 @@ class CS2LineupApp {
         <div class="map-card-content">
           <div class="map-codename">${mapItem.name.toUpperCase()}</div>
           <h3 class="map-card-name">${mapItem.displayName}</h3>
-          <p class="map-card-desc">${mapItem.description}</p>
+          <p class="map-card-desc">${esc(mapItem.description)}</p>
           <div class="map-card-footer">
             <span style="font-family: var(--cs2-font-tactical); color: var(--cs2-text-dim); font-size: 11px;">RADAR OVERVIEW</span>
             <button class="map-action-btn">INTERAKTYWNA MAPA <span>▶</span></button>
@@ -754,6 +751,7 @@ class CS2LineupApp {
   // WIDOK 2: RADAR MAPY Z GÓRY (OVERHEAD VIEW)
   // =========================================================================
   openMapRadar(mapItem) {
+    if (this.calib && this.calib.active && (!this.currentMap || this.currentMap.id !== mapItem.id)) this.closeCalibration();
     this.currentMap = mapItem;
     this.resetZoom();
 
@@ -817,7 +815,7 @@ class CS2LineupApp {
       const statusSuffix = isPending ? '<br><span style="color:#f39c12; font-weight:bold; font-size:10px;">⏳ [OCZEKUJE NA ZATWIERDZENIE ADMINA]</span>' : '';
       const startTooltip = document.createElement('div');
       startTooltip.className = 'pin-tooltip';
-      startTooltip.innerHTML = `<strong>${lineup.title}</strong>${statusSuffix}<br><span style="color:var(--cs2-gold); font-size:10px;">Miejsce rzutu (Stój tutaj)</span>`;
+      startTooltip.innerHTML = `<strong>${esc(lineup.title)}</strong>${statusSuffix}<br><span style="color:var(--cs2-gold); font-size:10px;">Miejsce rzutu (Stój tutaj)</span>`;
       startPin.appendChild(startTooltip);
 
       // 3. Znacznik lądowania smoke'a (END)
@@ -829,7 +827,7 @@ class CS2LineupApp {
 
       const endTooltip = document.createElement('div');
       endTooltip.className = 'pin-tooltip';
-      endTooltip.innerHTML = `<strong>${lineup.title}</strong>${statusSuffix}<br><span style="color:#58a6ff; font-size:10px;">Lądowanie dymu (Kliknij aby otworzyć)</span>`;
+      endTooltip.innerHTML = `<strong>${esc(lineup.title)}</strong>${statusSuffix}<br><span style="color:#58a6ff; font-size:10px;">Lądowanie dymu (Kliknij aby otworzyć)</span>`;
       endPin.appendChild(endTooltip);
 
       // Zdarzenia najechania myszą - podświetlanie trajektorii
@@ -893,8 +891,8 @@ class CS2LineupApp {
           <span class="badge-tag badge-throw">${throwInfo.icon} ${throwInfo.short}</span>
           ${isPending ? '<span class="badge-tag badge-pending" style="background:rgba(243,156,18,0.2);color:#f39c12;border:1px solid #f39c12;font-size:10px;">⏳ OCZEKUJE NA AKCEPTACJĘ</span>' : ''}
         </div>
-        <div class="lineup-item-title">${lineup.title}</div>
-        <div class="lineup-item-desc">${lineup.description}</div>
+        <div class="lineup-item-title">${esc(lineup.title)}</div>
+        <div class="lineup-item-desc">${esc(lineup.description)}</div>
       `;
 
       item.addEventListener('mouseenter', () => {
@@ -1027,6 +1025,12 @@ class CS2LineupApp {
     document.getElementById('modalDescription').textContent = lineup.description || 'Brak dodatkowego opisu taktycznego.';
 
     // Bind do konsoli
+    const setposText = CoordService.buildSetpos(lineup);
+    const setposSection = document.getElementById('modalSetposSection');
+    if (setposSection) {
+      setposSection.style.display = setposText ? '' : 'none';
+      document.getElementById('modalSetposCode').textContent = setposText;
+    }
     document.getElementById('modalBindCode').textContent = lineup.bindRecommendation || 'bind "c" "+jump; -attack; -attack2"';
 
     // Panel moderacji Admina (UML: verifyLineup)
@@ -1097,20 +1101,268 @@ class CS2LineupApp {
     const reader = new FileReader();
     reader.onload = async (e) => {
       const dataUrl = e.target.result;
-      if (this.currentScreenTab === 'landing') {
-        this.activeLineup.landingImageUrl = dataUrl;
-      } else {
-        this.activeLineup.crosshairImageUrl = dataUrl;
-      }
+      const previous = this.currentScreenTab === 'landing' ? this.activeLineup.landingImageUrl : this.activeLineup.crosshairImageUrl;
 
-      // Zapis w pamięci i bazie
+      // Zapis w bazie (Admin lub autor lineupu)
+      const field = this.currentScreenTab === 'landing' ? 'landingImageUrl' : 'crosshairImageUrl';
+      const result = await StorageService.updateLineup(this.activeLineup, { [field]: dataUrl });
+      if (!result.success) {
+        alert(result.error);
+        this.activeLineup[field] = previous;
+        return;
+      }
+      this.activeLineup[field] = dataUrl;
       this.activeLineup.save();
-      await StorageService.persistLineup(this.activeLineup);
       sound.playSelect();
       this.updateModalScreenImage();
       console.log('Zapisano nowy zrzut ekranu dla lineupu ID:', this.activeLineup.id);
     };
     reader.readAsDataURL(file);
+  }
+
+
+  // =========================================================================
+  // WSPÓŁRZĘDNE Z GRY (getpos) + KALIBRACJA MAPY
+  // =========================================================================
+  setupCoordTools() {
+    const $ = (id) => document.getElementById(id);
+
+    // --- formularz dodawania: wklejanie getpos ---
+    ['newLineupStartGetpos', 'newLineupEndGetpos'].forEach(id => {
+      const el = $(id);
+      if (el) el.addEventListener('input', () => this.updateGetposPreview());
+    });
+    const mapSel = $('newLineupMapSelect');
+    if (mapSel) mapSel.addEventListener('change', () => this.updateGetposPreview());
+
+    const copySetpos = $('copySetposBtn');
+    if (copySetpos) {
+      copySetpos.addEventListener('click', () => {
+        navigator.clipboard.writeText($('modalSetposCode').innerText).then(() => {
+          copySetpos.innerText = 'SKOPIOWANO!';
+          setTimeout(() => { copySetpos.innerText = 'KOPIUJ'; }, 1500);
+        });
+      });
+    }
+
+    // --- panel kalibracji (admin) ---
+    const toggle = $('calibToggleBtn');
+    if (toggle) {
+      toggle.addEventListener('click', () => {
+        if (!this.currentMap || !this.currentUser || !this.currentUser.isAdmin()) return;
+        if (this.calib.active) { this.closeCalibration(); return; }
+        this.openCalibration();
+      });
+    }
+    const input = $('calibGetposInput');
+    if (input) {
+      input.addEventListener('input', () => {
+        const parsed = CoordService.parseGetpos(input.value);
+        this.calib.pendingWorld = parsed;
+        const st = $('calibStatus');
+        if (!input.value.trim()) st.textContent = '';
+        else if (parsed) st.innerHTML = `<span style="color:#2ecc71;">✅ X ${parsed.x}, Y ${parsed.y}.</span> Teraz kliknij to samo miejsce na mapie (przybliż kółkiem myszy dla dokładności).`;
+        else st.innerHTML = '<span style="color:#e74c3c;">❌ Nie rozpoznano formatu. Wklej całą linię z getpos.</span>';
+      });
+    }
+    $('calibResetBtn').addEventListener('click', () => { this.calib.points = []; this.refreshCalibration(); });
+    $('calibCloseBtn').addEventListener('click', () => this.closeCalibration());
+    $('calibSaveBtn').addEventListener('click', () => {
+      const r = this.calib.result;
+      if (!r || r.error || !this.currentMap) return;
+      const ok = CoordService.saveCalibration(this.currentMap.id, { ...r, points: this.calib.points });
+      $('calibStatus').innerHTML = ok
+        ? '<span style="color:#2ecc71;">✅ Kalibracja zapisana w tej przeglądarce. Skopiuj JSON, żeby przekazać ją do bazy.</span>'
+        : '<span style="color:#e74c3c;">❌ Nie udało się zapisać kalibracji.</span>';
+    });
+    $('calibExportBtn').addEventListener('click', () => {
+      const r = this.calib.result;
+      const cal = (r && !r.error) ? r : (this.currentMap ? CoordService.getCalibration(this.currentMap.id) : null);
+      if (!cal || !this.currentMap) { $('calibStatus').textContent = 'Brak kalibracji do skopiowania.'; return; }
+      const json = JSON.stringify({ map_name: this.currentMap.name, map_id: this.currentMap.id, ax: cal.ax, bx: cal.bx, ay: cal.ay, by: cal.by }, null, 2);
+      navigator.clipboard.writeText(json).then(() => { $('calibStatus').textContent = 'Skopiowano JSON kalibracji.'; });
+    });
+
+    // Kliknięcie na mapie w trakcie kalibracji dodaje punkt (para: getpos + kliknięcie)
+    const stage = $('radarStage');
+    if (stage) {
+      stage.addEventListener('click', (e) => {
+        if (!this.calib.active) return;
+        e.stopPropagation();
+        if (!this.calib.pendingWorld) {
+          $('calibStatus').innerHTML = '<span style="color:#f39c12;">Najpierw wklej getpos z gry, potem kliknij miejsce na mapie.</span>';
+          return;
+        }
+        const rect = stage.getBoundingClientRect();
+        const px = Math.round(Math.min(Math.max(0, ((e.clientX - rect.left) / rect.width) * 100), 100) * 100) / 100;
+        const py = Math.round(Math.min(Math.max(0, ((e.clientY - rect.top) / rect.height) * 100), 100) * 100) / 100;
+        const w = this.calib.pendingWorld;
+        this.calib.points.push({ wx: w.x, wy: w.y, px, py });
+        this.calib.pendingWorld = null;
+        $('calibGetposInput').value = '';
+        $('calibStatus').textContent = '';
+        sound.playSelect();
+        this.refreshCalibration();
+      }, true);
+    }
+  }
+
+  openCalibration() {
+    const saved = CoordService.getCalibration(this.currentMap.id);
+    this.calib = { active: true, points: saved && Array.isArray(saved.points) ? saved.points.slice() : [], pendingWorld: null, result: null };
+    document.getElementById('calibMapName').textContent = `(${this.currentMap.displayName})`;
+    document.getElementById('calibPanel').style.display = 'block';
+    document.getElementById('calibGetposInput').value = '';
+    document.getElementById('calibStatus').textContent = saved ? 'Ta mapa ma zapisaną kalibrację. Możesz dodać punkty i zapisać ponownie.' : '';
+    this.refreshCalibration();
+  }
+
+  closeCalibration() {
+    this.calib = { active: false, points: [], pendingWorld: null, result: null };
+    const panel = document.getElementById('calibPanel');
+    if (panel) panel.style.display = 'none';
+    document.querySelectorAll('#radarStage .calib-dot').forEach(el => el.remove());
+  }
+
+  refreshCalibration() {
+    const list = document.getElementById('calibPointsList');
+    const res = document.getElementById('calibResult');
+    const saveBtn = document.getElementById('calibSaveBtn');
+    list.innerHTML = '';
+    this.calib.points.forEach((p, i) => {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex; justify-content:space-between; gap:6px; font-size:11px; padding:2px 0; color:#ccc;';
+      row.innerHTML = `<span>#${i + 1} gra(${p.wx}, ${p.wy}) → mapa(${p.px}%, ${p.py}%)</span>`;
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.textContent = '✕';
+      del.style.cssText = 'background:none; border:none; color:#e74c3c; cursor:pointer;';
+      del.addEventListener('click', () => { this.calib.points.splice(i, 1); this.refreshCalibration(); });
+      row.appendChild(del);
+      list.appendChild(row);
+    });
+
+    // znaczniki kliknięć na mapie
+    document.querySelectorAll('#radarStage .calib-dot').forEach(el => el.remove());
+    const stage = document.getElementById('radarStage');
+    this.calib.points.forEach((p, i) => {
+      const dot = document.createElement('div');
+      dot.className = 'calib-dot';
+      dot.textContent = i + 1;
+      dot.style.cssText = `position:absolute; left:${p.px}%; top:${p.py}%; width:16px; height:16px; margin:-8px 0 0 -8px; border-radius:50%; background:#e91e63; color:#fff; font-size:10px; font-weight:bold; display:flex; align-items:center; justify-content:center; border:1px solid #fff; z-index:40; pointer-events:none;`;
+      stage.appendChild(dot);
+    });
+
+    const r = CoordService.fitCalibration(this.calib.points);
+    this.calib.result = r;
+    if (this.calib.points.length < 2) {
+      res.innerHTML = `<span style="color:var(--cs2-text-dim);">Dodaj jeszcze ${2 - this.calib.points.length} pkt (zalecane 3-4).</span>`;
+      saveBtn.disabled = true;
+    } else if (r.error) {
+      res.innerHTML = `<span style="color:#e74c3c;">${esc(r.error)}</span>`;
+      saveBtn.disabled = true;
+    } else {
+      const units = r.rms / Math.abs(r.ax);
+      const good = r.rms <= 0.5;
+      const color = good ? '#2ecc71' : (r.rms <= 1.2 ? '#f39c12' : '#e74c3c');
+      const advice = this.calib.points.length < 3 ? ' Dodaj 3. punkt, żeby zobaczyć błąd dopasowania.' : (good ? '' : ' Błąd duży - popraw źle kliknięte punkty (usuń je ✕) albo przybliż mapę przy klikaniu.');
+      res.innerHTML = `<span style="color:${color};">Średni błąd: ${r.rms.toFixed(2)}% mapy (≈ ${units.toFixed(0)} jedn. gry).${advice}</span>`;
+      saveBtn.disabled = false;
+    }
+  }
+
+  /** Czyta oba pola getpos w formularzu, przelicza na procenty (jeśli mapa skalibrowana) i pokazuje podgląd. */
+  updateGetposPreview() {
+    const startEl = document.getElementById('newLineupStartGetpos');
+    const endEl = document.getElementById('newLineupEndGetpos');
+    const status = document.getElementById('getposStatus');
+    const wrap = document.getElementById('coordPreviewWrap');
+    if (!startEl || !endEl || !status || !wrap) return;
+
+    const ps = this.pickingState;
+    const startTxt = startEl.value.trim();
+    const endTxt = endEl.value.trim();
+    const sw = startTxt ? CoordService.parseGetpos(startTxt) : null;
+    const ew = endTxt ? CoordService.parseGetpos(endTxt) : null;
+    ps.startW = sw;
+    ps.endW = ew;
+
+    const setSubmit = (on) => {
+      const b = document.getElementById('submitAddLineupBtn');
+      if (!b) return;
+      b.disabled = !on;
+      b.style.opacity = on ? '1' : '0.5';
+      b.style.cursor = on ? 'pointer' : 'not-allowed';
+    };
+    const clearGetposPercents = () => {
+      if (ps.source === 'getpos') {
+        ps.startX = ps.startY = ps.endX = ps.endY = null;
+        ps.source = null;
+        setSubmit(false);
+      }
+    };
+
+    wrap.style.display = 'none';
+    if (!startTxt && !endTxt) { status.textContent = ''; clearGetposPercents(); return; }
+
+    const problems = [];
+    if (startTxt && !sw) problems.push('pole „Pozycja stania”');
+    if (endTxt && !ew) problems.push('pole „Punkt lądowania”');
+    if (problems.length) {
+      status.innerHTML = `<span style="color:#e74c3c;">❌ Nie rozpoznano formatu: ${problems.join(', ')}. Wklej całą linię z getpos.</span>`;
+      clearGetposPercents();
+      return;
+    }
+
+    const mapId = Number(document.getElementById('newLineupMapSelect').value);
+    const mapObj = this.maps.find(m => m.id === mapId);
+    const cal = CoordService.getCalibration(mapId);
+    if (!cal) {
+      status.innerHTML = '<span style="color:#f39c12;">⚠️ Ta mapa nie ma jeszcze kalibracji, więc pozycji na obrazku nie da się policzyć. Współrzędne z gry zostaną zapisane (przydadzą się do teleportu), ale pozycję na mapie wskaż kliknięciem poniżej albo poproś admina o kalibrację (przycisk 📐 na radarze).</span>';
+      clearGetposPercents();
+      return;
+    }
+
+    const s = sw ? CoordService.worldToPercent(cal, sw.x, sw.y) : null;
+    const e = ew ? CoordService.worldToPercent(cal, ew.x, ew.y) : null;
+    const outside = [];
+    if (s && !CoordService.isInsideMap(s.px, s.py, 2)) outside.push('pozycja stania');
+    if (e && !CoordService.isInsideMap(e.px, e.py, 2)) outside.push('lądowanie');
+
+    // podgląd
+    if (mapObj) document.getElementById('coordPreviewImg').src = mapObj.radarImageUrl;
+    const clamp = (v) => Math.min(100, Math.max(0, v));
+    const place = (id, p) => {
+      const el = document.getElementById(id);
+      el.style.display = p ? '' : 'none';
+      if (p) { el.style.left = `${clamp(p.px)}%`; el.style.top = `${clamp(p.py)}%`; }
+    };
+    place('coordPreviewStart', s);
+    place('coordPreviewEnd', e);
+    const line = document.getElementById('coordPreviewLine');
+    line.style.display = (s && e) ? '' : 'none';
+    if (s && e) { line.setAttribute('x1', clamp(s.px)); line.setAttribute('y1', clamp(s.py)); line.setAttribute('x2', clamp(e.px)); line.setAttribute('y2', clamp(e.py)); }
+    wrap.style.display = 'block';
+
+    if (outside.length) {
+      status.innerHTML = `<span style="color:#e74c3c;">❌ ${outside.join(' i ')} wypada poza mapą. Sprawdź, czy wybrałeś właściwą mapę i czy wkleiłeś właściwy getpos.</span>`;
+      clearGetposPercents();
+      return;
+    }
+    if (!s || !e) {
+      status.innerHTML = '<span style="color:var(--cs2-text-dim);">Wklej jeszcze drugi getpos (pozycja stania i punkt lądowania są wymagane).</span>';
+      clearGetposPercents();
+      return;
+    }
+
+    const r1 = (v) => Math.round(clamp(v) * 10) / 10;
+    ps.startX = r1(s.px); ps.startY = r1(s.py); ps.endX = r1(e.px); ps.endY = r1(e.py);
+    ps.source = 'getpos';
+    setSubmit(true);
+    const angles = (sw.pitch != null && sw.yaw != null) ? ` | kąt: pitch ${sw.pitch}, yaw ${sw.yaw}` : ' | <span style="color:#f39c12;">brak setang - teleport nie ustawi kierunku</span>';
+    status.innerHTML = `<span style="color:#2ecc71; font-weight:bold;">✅ Pozycje policzone z getpos.</span> START: ${ps.startX}%, ${ps.startY}% | CEL: ${ps.endX}%, ${ps.endY}%${angles}`;
+    const cs = document.getElementById('coordsStatusText');
+    if (cs) cs.innerHTML = `<span style="color:#2ecc71;font-weight:bold;">✅ Pozycje z getpos:</span> START ${ps.startX}%, ${ps.startY}% | CEL ${ps.endX}%, ${ps.endY}%`;
   }
 
   // =========================================================================
@@ -1151,6 +1403,8 @@ class CS2LineupApp {
     const endX = this.pickingState.endX != null ? this.pickingState.endX : 50.0;
     const endY = this.pickingState.endY != null ? this.pickingState.endY : 50.0;
     const desc = document.getElementById('newLineupDesc').value || '';
+    const sw = this.pickingState.startW;
+    const ew = this.pickingState.endW;
 
     // Odczyt 2 opcjonalnych zrzutów ekranu przesłanych przez użytkownika
     const readFile = (fileInput) => {
@@ -1169,9 +1423,14 @@ class CS2LineupApp {
     const crosshairImg = await readFile(document.getElementById('newLineupCrosshairFile'));
     const landingImg = await readFile(document.getElementById('newLineupLandingFile'));
 
-    const isUserAdmin = this.currentUser && this.currentUser.isAdmin();
+    if (!this.currentUser || this.currentUser.isGuest()) {
+      this.closeAddLineupModal();
+      this.openAuthModal('login', 'Musisz być zalogowany, aby dodać nowy lineup smoke\'a.');
+      return;
+    }
+    const isUserAdmin = this.currentUser.isAdmin();
     const initialStatus = isUserAdmin ? Status.APPROVED : Status.PENDING;
-    const authorId = this.currentUser ? this.currentUser.id : 1;
+    const authorId = this.currentUser.id;
 
     const newLineup = new Lineup({
       id: Date.now(),
@@ -1195,12 +1454,32 @@ class CS2LineupApp {
         '2. Wyceluj w wybrany punkt referencyjny ze zrzutu ekranu.',
         `3. Wykonaj ${ThrowTypeLabels[throwType]?.short || 'rzut'}.`
       ],
-      bindRecommendation: 'bind "c" "+jump; -attack; -attack2"'
+      bindRecommendation: 'bind "c" "+jump; -attack; -attack2"',
+      startWx: sw ? sw.x : null,
+      startWy: sw ? sw.y : null,
+      startWz: sw ? sw.z : null,
+      startPitch: sw ? sw.pitch : null,
+      startYaw: sw ? sw.yaw : null,
+      endWx: ew ? ew.x : null,
+      endWy: ew ? ew.y : null,
+      endWz: ew ? ew.z : null
     });
 
-    // Zapis w pamięci aplikacji i serwisie bazy danych
-    this.lineupManager.addLineup(newLineup);
-    await StorageService.persistLineup(newLineup);
+    // Zapis w bazie danych (serwer ustala autora i status; w trybie lokalnym zapis w localStorage)
+    const saved = await StorageService.createLineup(newLineup);
+    if (!saved.success) {
+      sound.playBack();
+      if (saved.sessionExpired) {
+        this.currentUser = null;
+        await this.afterSessionChange();
+        this.closeAddLineupModal();
+        this.openAuthModal('login', saved.error);
+      } else {
+        alert(`Nie udało się dodać lineupu:\n${saved.error}`);
+      }
+      return;
+    }
+    this.lineupManager.addLineup(saved.lineup);
     sound.playSelect();
 
     // Reset stanu wskazywania dla następnego lineupu
@@ -1208,6 +1487,11 @@ class CS2LineupApp {
     this.pickingState.startY = null;
     this.pickingState.endX = null;
     this.pickingState.endY = null;
+    this.pickingState.startW = null;
+    this.pickingState.endW = null;
+    this.pickingState.source = null;
+    ['newLineupStartGetpos', 'newLineupEndGetpos'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+    this.updateGetposPreview();
 
     // Reset submit button
     const sb = document.getElementById('submitAddLineupBtn');
@@ -1226,11 +1510,175 @@ class CS2LineupApp {
     this.renderAdminTable();
     this.updateAdminVisibility();
 
-    if (isUserAdmin) {
+    if (saved.lineup.status === Status.APPROVED) {
       alert(`Lineup "${title}" został pomyślnie dodany i ZATWIERDZONY jako Administrator!`);
     } else {
       alert(`Lineup "${title}" został pomyślnie zgłoszony!\n\nStatus: OCZEKUJE NA WERYFIKACJĘ (PENDING).\nJako autor widzisz go na radarze ze statusem "PENDING". Gdy Administrator zatwierdzi go w panelu moderacji, rzut stanie się publicznie widoczny dla wszystkich.`);
     }
+  }
+
+  // =========================================================================
+  // WSPÓLNE OPERACJE NA LINEUPACH I SESJI (zapis w bazie -> dopiero potem zmiana w UI)
+  // =========================================================================
+  refreshAllViews() {
+    this.updateAdminVisibility();
+    this.renderAdminTable();
+    this.renderMapsGrid();
+    if (this.currentMap) {
+      this.renderRadarMarkers();
+      this.renderSidebarList();
+    }
+  }
+
+  /** Pobiera lineupy z bazy ponownie (widoczność zależy od zalogowanego użytkownika) */
+  async reloadLineups() {
+    const loaded = await StorageService.loadLineups();
+    this.lineupManager = new Lineup_Manager(loaded);
+  }
+
+  /** Wywoływane po zalogowaniu / rejestracji / wylogowaniu */
+  async afterSessionChange() {
+    this.renderUserAuthPanel();
+    await this.reloadLineups();
+    const active = document.querySelector('.view-section.active');
+    if (active && (active.id === 'admin-view' || active.id === 'users-view') && !(this.currentUser && this.currentUser.isAdmin())) {
+      this.switchView('main-menu-view');
+    }
+    if (this.activeLineup) this.closeLineupModal();
+    this.refreshAllViews();
+    if (document.getElementById('users-view')?.classList.contains('active')) this.renderUsersTable();
+  }
+
+  /** Zmiana statusu moderacji (verifyLineup). Zwraca true przy sukcesie. */
+  async changeLineupStatus(lineup, newStatus) {
+    const result = await StorageService.setLineupStatus(lineup, newStatus);
+    if (!result.success) {
+      alert(result.error);
+      if (result.sessionExpired) { this.currentUser = null; await this.afterSessionChange(); }
+      return false;
+    }
+    this.lineupManager.verifyLineup(lineup.id, newStatus, this.currentUser);
+    this.refreshAllViews();
+    return true;
+  }
+
+  /** Usunięcie lineupu z bazy i z widoku. Zwraca true przy sukcesie. */
+  async removeLineup(id) {
+    const result = await StorageService.deleteLineup(id);
+    if (!result.success) {
+      alert(result.error);
+      return false;
+    }
+    this.lineupManager.deleteLineup(id);
+    this.refreshAllViews();
+    return true;
+  }
+
+  renderDbStatusBadge(conn) {
+    const host = document.querySelector('.user-panel-section');
+    if (!host) return;
+    let badge = document.getElementById('dbStatusBadge');
+    if (!badge) {
+      badge = document.createElement('div');
+      badge.id = 'dbStatusBadge';
+      badge.style.cssText = 'font-family: var(--cs2-font-tactical); font-size: 10px; padding: 4px 8px; border-radius: 3px; border: 1px solid; white-space: nowrap;';
+      host.insertBefore(badge, host.firstChild);
+    }
+    if (conn && conn.remote) {
+      badge.textContent = `● BAZA: ${conn.dbType || 'SQL'}`;
+      badge.style.color = '#4cd137'; badge.style.borderColor = '#4cd137';
+      badge.title = 'Połączono z bazą danych przez backend.';
+    } else {
+      badge.textContent = '● TRYB LOKALNY';
+      badge.style.color = '#f39c12'; badge.style.borderColor = '#f39c12';
+      badge.title = 'Backend niedostępny - dane zapisywane tylko w tej przeglądarce. Uruchom start_server.bat.';
+    }
+  }
+
+  // =========================================================================
+  // WIDOK 4: ZARZĄDZANIE UŻYTKOWNIKAMI (ADMIN)
+  // =========================================================================
+  async renderUsersTable() {
+    const tbody = document.getElementById('usersTableBody');
+    if (!tbody) return;
+    if (!(this.currentUser && this.currentUser.isAdmin())) { tbody.innerHTML = ''; return; }
+
+    const result = await StorageService.listUsers();
+    if (!result.success) {
+      tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding:20px; color:#ff6b6b;">${esc(result.error)}</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = '';
+    result.users.forEach(u => {
+      const isSelf = this.currentUser && u.id === this.currentUser.id;
+      const created = u.createdAt ? String(u.createdAt).slice(0, 10) : '—';
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td style="font-family: monospace; color: var(--cs2-gold);">${u.id}</td>
+        <td><strong>${esc(u.nickname)}</strong>${isSelf ? ' <span class="badge-tag badge-throw">TY</span>' : ''}</td>
+        <td>${esc(u.email)}</td>
+        <td>
+          <select class="user-role-select" data-action="role" ${isSelf ? 'disabled title="Nie możesz zmienić własnej roli"' : ''}>
+            <option value="1" ${u.role === Role.USER ? 'selected' : ''}>🎖️ USER</option>
+            <option value="2" ${u.role === Role.ADMIN ? 'selected' : ''}>👑 ADMIN</option>
+          </select>
+        </td>
+        <td>${u.lineupsCount ?? 0} <span style="color:var(--cs2-text-dim); font-size:11px;">(od ${esc(created)})</span></td>
+        <td>
+          <div style="display:flex; gap:6px;">
+            <button class="btn-approve" data-action="password">🔑 Nowe hasło</button>
+            <button class="btn-delete" data-action="delete" ${isSelf ? 'disabled style="opacity:.4;cursor:not-allowed;"' : ''}>🗑️ Usuń</button>
+          </div>
+        </td>
+      `;
+
+      tr.querySelector('[data-action="role"]').addEventListener('change', async (e) => {
+        const newRole = Number(e.target.value);
+        const res = await StorageService.updateUser(u.id, { role: newRole });
+        if (!res.success) alert(res.error);
+        else sound.playSelect();
+        this.renderUsersTable();
+      });
+
+      tr.querySelector('[data-action="password"]').addEventListener('click', async () => {
+        const pw = prompt(`Nowe hasło dla ${u.nickname} (min. 4 znaki):`);
+        if (pw === null) return;
+        const res = await StorageService.updateUser(u.id, { password: pw });
+        if (!res.success) alert(res.error);
+        else { sound.playSelect(); alert('Hasło zostało zmienione.'); }
+      });
+
+      tr.querySelector('[data-action="delete"]').addEventListener('click', async () => {
+        if (isSelf) return;
+        if (!confirm(`Usunąć konto ${u.nickname} (${u.email})?\nJego lineupy pozostaną w bazie bez przypisanego autora.`)) return;
+        const res = await StorageService.deleteUser(u.id);
+        if (!res.success) alert(res.error);
+        else { sound.playBack(); await this.reloadLineups(); this.refreshAllViews(); }
+        this.renderUsersTable();
+      });
+
+      tbody.appendChild(tr);
+    });
+  }
+
+  setupUsersPanel() {
+    const form = document.getElementById('addUserForm');
+    if (!form) return;
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const payload = {
+        nickname: document.getElementById('newUserNick').value,
+        email: document.getElementById('newUserEmail').value,
+        password: document.getElementById('newUserPassword').value,
+        role: Number(document.getElementById('newUserRole').value)
+      };
+      const res = await StorageService.createUser(payload);
+      if (!res.success) { sound.playBack(); alert(res.error); return; }
+      sound.playSelect();
+      form.reset();
+      this.renderUsersTable();
+    });
   }
 
   // =========================================================================
@@ -1256,7 +1704,7 @@ class CS2LineupApp {
       const tr = document.createElement('tr');
       tr.innerHTML = `
         <td style="font-family: monospace; color: var(--cs2-gold);">${l.id}</td>
-        <td><strong>${l.title}</strong></td>
+        <td><strong>${esc(l.title)}</strong></td>
         <td>${mapItem ? mapItem.displayName : l.mapId}</td>
         <td>${throwInfo.icon} ${throwInfo.short}</td>
         <td><span class="badge-tag ${l.side === 'CT' ? 'badge-side-ct' : 'badge-side-t'}">${l.side}</span> ${l.site}</td>
@@ -1271,40 +1719,16 @@ class CS2LineupApp {
       `;
 
       tr.querySelector('[data-action="approve"]').addEventListener('click', async () => {
-        this.lineupManager.verifyLineup(l.id, Status.APPROVED, this.currentUser);
-        await StorageService.persistLineup(l);
-        sound.playSelect();
-        this.renderAdminTable();
-        this.updateAdminVisibility();
-        if (this.currentMap) {
-          this.renderRadarMarkers();
-          this.renderSidebarList();
-        }
+        if (await this.changeLineupStatus(l, Status.APPROVED)) sound.playSelect();
       });
 
       tr.querySelector('[data-action="reject"]').addEventListener('click', async () => {
-        this.lineupManager.verifyLineup(l.id, Status.REJECTED, this.currentUser);
-        await StorageService.persistLineup(l);
-        sound.playBack();
-        this.renderAdminTable();
-        this.updateAdminVisibility();
-        if (this.currentMap) {
-          this.renderRadarMarkers();
-          this.renderSidebarList();
-        }
+        if (await this.changeLineupStatus(l, Status.REJECTED)) sound.playBack();
       });
 
       tr.querySelector('[data-action="delete"]').addEventListener('click', async () => {
         if (confirm(`Czy na pewno chcesz usunąć lineup ID ${l.id} ("${l.title}") z bazy danych?`)) {
-          await StorageService.deleteLineup(l.id);
-          this.lineupManager.deleteLineup(l.id);
-          sound.playBack();
-          this.renderAdminTable();
-          this.updateAdminVisibility();
-          if (this.currentMap) {
-            this.renderRadarMarkers();
-            this.renderSidebarList();
-          }
+          if (await this.removeLineup(l.id)) sound.playBack();
         }
       });
 

@@ -1,0 +1,443 @@
+================================================================================
+   CS2 TACTICAL LINEUPS - PRZEWODNIK PO PLIKACH, FUNKCJACH I FUNKCJONALNOŚCIACH
+================================================================================
+Projekt: Baza Granatów Dymnych Counter-Strike 2 (CS2 Lineups Database)
+Ścieżka projektu: C:\Users\4A\Documents\cs2lineups
+Data aktualizacji: Listopad 2026
+Zgodność: Diagram UML (Lineup, Mapa, User, Lineup_Manager, Enums), GitHub, PostgreSQL/MySQL
+
+Ten plik tekstowy został przygotowany z myślą o Tobie i Twoich współpracownikach,
+abyście w każdej chwili mogli szybko sprawdzić:
+  1. Gdzie znajduje się dana funkcjonalność i w jakim pliku ją modyfikować.
+  2. Co robi każdy plik w projekcie.
+  3. Jakie funkcje, klasy i metody wchodzą w skład każdego modułu.
+  4. Jak krok po kroku dodawać nowe opcje i podłączyć bazę danych.
+
+
+================================================================================
+SPIS TREŚCI
+================================================================================
+1. SZYBKA MAPA: "GDZIE ZNAJDĘ DANYCH ELEMENT I JAK GO ZMODYFIKOWAĆ?"
+   - 1.1. Logotypy map w menu głównym (pliki *_logo.png)
+   - 1.2. Radar mapy z góry (Overhead Radar View) i przesuwanie/zoom
+   - 1.3. Strzałki, wektory lotu granatu SVG i znaczniki pozycji (Piny)
+   - 1.4. Dodawanie własnego lineupu przez zwykłego użytkownika
+   - 1.5. Interaktywne klikanie współrzędnych na radarze (Picking mode)
+   - 1.6. System weryfikacji i moderacji przez Administratora (PENDING / APPROVED)
+   - 1.7. Okno inspekcji zrzutów z gry (3 perspektywy) i brak sztucznych celowników
+   - 1.8. Czarne zdjęcie zastępcze (black_placeholder.png)
+   - 1.9. Dźwięki interfejsu CS2 (Web Audio API)
+   - 1.10. Podłączenie bazy danych (PostgreSQL/MySQL) i REST API
+   - 1.11. Budowanie skompilowanego pliku js/bundle.js (dla dwukliku z dysku)
+
+2. SZCZEGÓŁOWY PRZEGLĄD PLIKÓW I METOD (FILE-BY-FILE & FUNCTION-BY-FUNCTION)
+   - 2.1. Pliki modeli obiektowych (katalog js/models/)
+     * enums.js (TrowType, Status, Role)
+     * Lineup.js (klasa Lineup)
+     * Mapa.js (klasa Mapa)
+     * User.js (klasa User)
+     * LineupManager.js (klasa Lineup_Manager)
+   - 2.2. Pliki usług i danych (katalogi js/services/ oraz js/data/)
+     * storageService.js (StorageService & Adapter API)
+     * audioService.js (CS2AudioService & Web Audio API)
+     * seedLineups.js (baza początkowa rzutów na Ancient)
+   - 2.3. Główny kontroler aplikacji (js/app.js)
+     * Słownik MAP_LOGOS i funkcja getMapLogo()
+     * Klasa CS2LineupApp (wszystkie metody od A do Z)
+   - 2.4. Pliki widoku i stylów
+     * index.html (struktura widoków, sekcji i modali)
+     * style.css (zmienne CS2, siatki, radar, wektory, animacje)
+   - 2.5. Pliki serwera i bazy danych
+     * server.py (wielowątkowy serwer bez buforowania cache)
+     * start_server.bat (skrypt startowy Windows)
+     * scripts/build-bundle.js (generator pliku js/bundle.js)
+     * database/schema.sql (schemat tabel SQL)
+     * database/README_DATABASE.md (instrukcja integracji backendu)
+
+
+================================================================================
+1. SZYBKA MAPA: "GDZIE ZNAJDĘ DANĄ FUNKCJONALNOŚĆ?"
+================================================================================
+
+1.1. LOGOTYPY MAP W MENU GŁÓWNYM
+--------------------------------------------------------------------------------
+- Gdzie są pliki graficzne:
+  Folder: mapy/
+  Pliki: ancient_logo.png, mirage_logo.png, dust2_logo.png, anubis_logo.png,
+         nuke_logo.png, overpass_logo.png, cache_logo.png.
+- Gdzie jest logika przypisywania logotypów do kart:
+  Plik: js/app.js
+  Funkcja: getMapLogo(mapItem) oraz słownik MAP_LOGOS (linie ok. 22-51).
+  W renderMapsGrid(): logo pobierane jest przez getMapLogo(mapItem), dzięki czemu
+  karta zawsze wyświetla oryginalny pionowy kafelek z CS2, a nie widok radaru.
+- Gdzie są style wyglądu kart z logo:
+  Plik: style.css
+  Klasy: .map-card-preview (wysokość 250px), .map-card-bg-blur (rozmyte podświetlenie),
+         .map-logo-img (wyśrodkowana grafika z cieniem drop-shadow).
+
+1.2. RADAR MAPY Z GÓRY I OBSŁUGA POWIĘKSZANIA/PRZESUWANIA (ZOOM & PAN)
+--------------------------------------------------------------------------------
+- Gdzie są pliki radarów z góry:
+  Folder: mapy/
+  Pliki: ancient.png, mirage.png, dust2.png, anubis.png, nukeuper.png, overpas.png, cashe.png.
+- Gdzie jest ładowany radar po kliknięciu na mapę:
+  Plik: js/app.js -> metoda openMapRadar(mapItem) (linie ok. 527-542).
+- Gdzie jest logika Zoom & Pan:
+  Plik: js/app.js -> metody adjustZoom(delta), resetZoom(), updateRadarTransform()
+  oraz zdarzenia mousedown/mousemove/mouseup i kółka myszy wheel w setupEventListeners().
+- Gdzie jest kontener w HTML:
+  Plik: index.html -> div #radarViewport, div #radarStage, img #radarImage.
+
+1.3. STRZAŁKI, WEKTORY SVG I ZNACZNIKI (PINY)
+--------------------------------------------------------------------------------
+- Gdzie jest rysowanie trajektorii i strzałek:
+  Plik: js/app.js -> metoda renderRadarMarkers() (linie ok. 544-635).
+- Jak powstaje łuk lotu:
+  Wyliczana jest paraboliczna krzywa Beziera: M startX startY Q midX midY endX endY.
+  Groty strzałek zdefiniowane są w SVG w index.html (#arrowT dla T, #arrowCT dla CT).
+- Gdzie są style grubości i animacji strzałek:
+  Plik: style.css -> klasa .trajectory-path:
+  * Grubość: stroke-width: 0.35 (smukła i czytelna).
+  * Animacja: stroke-dasharray z animacją przepływu dashFlow.
+  * Piny: .pin-thrower (14px - gracz stojący), .pin-smoke (18px - lądowanie dymu).
+- Ważne: strzałki wyświetlają się tylko na mapach, dla których istnieją rzuty
+  (obecnie 4 autentyczne lineupy na Ancient, brak fikcyjnych strzałek na innych mapach).
+
+1.4. DODAWANIE WŁASNEGO LINEUPU PRZEZ UŻYTKOWNIKA
+--------------------------------------------------------------------------------
+- Gdzie użytkownik klika, by otworzyć formularz:
+  Plik: index.html -> przycisk #openAddLineupModalBtn (boczny panel radaru)
+  lub metoda openAddLineupModal() w js/app.js.
+- Gdzie jest formularz dodawania:
+  Plik: index.html -> div #addLineupModal, form #addLineupForm.
+- Pola formularza:
+  * Tytuł rzutu (#newLineupTitle)
+  * Wybór mapy (#newLineupMapSelect)
+  * Typ rzutu (#newLineupThrowType: STAND, JUMPTHROW, RUN_JUMPTHROW)
+  * Strona (#newLineupSide: T / CT)
+  * Strefa (#newLineupSite: MID / SITE A / SITE B)
+  * Pozycje procentowe (#newLineupStartX, #newLineupStartY, #newLineupEndX, #newLineupEndY)
+  * Wgrywanie 3 plików zrzutów z gry:
+    - #newLineupStandingFile (Gdzie stanąć)
+    - #newLineupCrosshairFile (Gdzie rzucić - Aim)
+    - #newLineupLandingFile (Jak ląduje smoke)
+  * Opis taktyczny (#newLineupDesc)
+- Gdzie jest logika zapisu:
+  Plik: js/app.js -> asynchroniczna metoda handleAddNewLineup().
+  Odczytuje pliki za pomocą FileReader, tworzy obiekt new Lineup(...) i wywołuje
+  this.lineupManager.addLineup(newLineup) (który automatycznie woła lineup.save()).
+
+1.5. INTERAKTYWNE WSKAZYWANIE WSPÓŁRZĘDNYCH NA RADARZE (KLIKANIE NA MAPIE)
+--------------------------------------------------------------------------------
+- Jak użytkownik to uruchamia:
+  W formularzu dodawania klika przycisk "🎯 Wskaż pozycje na radarze (Kliknij na mapie)".
+- Gdzie jest logika:
+  Plik: js/app.js -> obiekt this.pickingState oraz zdarzenie click na #radarStage.
+- Jak to działa:
+  1. Modal dodawania chwilowo się ukrywa.
+  2. Nad radarem pojawia się baner #radarPickingBanner z informacją:
+     "KLIKNIJ NA RADARZE: Krok 1/2 - Wskaż miejsce rzutu gracza (START)".
+  3. Kliknięcie na radarze oblicza dokładny procent (0.0% - 100.0%) i zapisuje startX, startY.
+  4. Baner zmienia tekst na:
+     "START: (X%, Y%) -> Krok 2/2: Kliknij gdzie ląduje smoke (END)".
+  5. Drugie kliknięcie zapisuje endX, endY, wyłącza tryb wskazywania i ponownie otwiera modal
+     z już idealnie wypełnionymi polami startX, startY, endX, endY!
+
+1.6. SYSTEM WERYFIKACJI I MODERACJI PRZEZ ADMINISTRATORA (PENDING / APPROVED)
+--------------------------------------------------------------------------------
+- Zasada działania:
+  * Gdy zwykły gracz (rola USER: 1 lub GUEST: 0) dodaje lineup:
+    Lineup otrzymuje status PENDING (0: Oczekujący na akceptację).
+    Użytkownik widzi komunikat, że rzut oczekuje na sprawdzenie przez Administratora.
+  * Na radarze:
+    Zwykły użytkownik widzi zatwierdzone lineupy oraz swoje własne oczekujące
+    (oznaczone żółtą przerywaną linią .is-pending i etykietą "⏳ OCZEKUJE NA ZATWIERDZENIE").
+  * Administrator (rola ADMIN: 2):
+    Widzi wszystkie lineupy, a przy zakładce "MODERACJA (ADMIN)" wyświetla się licznik
+    zgłoszeń, np. MODERACJA (ADMIN) [1].
+- Gdzie jest panel weryfikacji Administratora:
+  Plik: index.html -> sekcja #admin-view, tabela #adminTableBody.
+  Plik: js/app.js -> metoda renderAdminTable().
+- Akcje Administratora:
+  * Przycisk "✓ Zatwierdź" -> wywołuje verifyLineup(id, Status.APPROVED, currentUser).
+    Rzut staje się zatwierdzony i natychmiast widoczny publicznie dla wszystkich!
+  * Przycisk "✕ Odrzuć" -> wywołuje verifyLineup(id, Status.REJECTED, currentUser).
+  * Przyciski zatwierdzania/odrzucania znajdują się też wewnątrz okna podglądu lineupu (#modalAdminBox).
+
+1.7. OKNO INSPEKCJI ZRZUTÓW Z GRY (3 KROKI) I AUTENTYCZNOŚĆ CELOWNIKA
+--------------------------------------------------------------------------------
+- Gdzie jest modal w HTML:
+  Plik: index.html -> div #lineupDetailModal.
+- Gdzie jest logika przełączania kroków:
+  Plik: js/app.js -> metody openLineupModal(lineup), setScreenTab(tabType), updateModalScreenImage().
+- Trzy perspektywy rzutu:
+  1. "1. GDZIE STANĄĆ" (tabType: 'standing') -> wyświetla standingImageUrl (pozycja nóg/ciała).
+  2. "2. GDZIE RZUCIĆ (AIM)" (tabType: 'crosshair') -> wyświetla crosshairImageUrl.
+     WAŻNE: Na zrzut NIE JEST NAKŁADANY żaden sztuczny celownik! Zrzut z gry CS2 posiada
+     własny, autentyczny celownik gracza, dokładnie taki jaki był podczas rzutu.
+  3. "3. JAK LĄDUJE" (tabType: 'landing') -> wyświetla landingImageUrl (chmura dymu).
+- Kopiowanie bindu CS2 do jumpthrow:
+  Przycisk #copyBindBtn kopiuje polecenie: bind "c" "+jump; -attack; -attack2".
+
+1.8. CZARNE ZDJĘCIE ZASTĘPCZE (black_placeholder.png)
+--------------------------------------------------------------------------------
+- Gdzie znajduje się plik czarnego zdjęcia:
+  assets/images/black_placeholder.png (prawidłowy, 1080p jednolity czarny PNG).
+- Kiedy się pojawia:
+  Gdy dla danego kroku nie ma autentycznego zrzutu z gry (np. brak zdjęcia lądowania).
+  Zgodnie z wytycznymi system nigdy nie generuje fałszywych screenów.
+- Gdzie jest logika sprawdzania i informowania użytkownika:
+  * Plik: js/models/Lineup.js -> metoda isUsingBlackPlaceholder(imageType).
+  * Plik: js/app.js -> updateModalScreenImage() sprawdza adres i wyświetla żółte
+    ostrzeżenie #placeholderNoticeBox informujące gracza o braku zdjęcia z gry.
+  * Pod zdjęciem znajduje się dropzone (#uploadDropzone), pozwalający w każdej chwili
+    wgrać brakujący zrzut z poziomu przeglądarki.
+
+1.9. DŹWIĘKI INTERFEJSU CS2 (WEB AUDIO API)
+--------------------------------------------------------------------------------
+- Gdzie jest syntezator dźwięków:
+  Plik: js/services/audioService.js -> klasa CS2AudioService, obiekt eksportowany jako sound.
+- Jak to działa:
+  Nie wymaga żadnych plików .mp3 ani .wav! Dźwięki są generowane matematycznie przez
+  AudioContext przeglądarki (krótkie oscylatory dla kliknięć, generator szumu białego
+  dla syku granatu dymnego).
+- Wyciszanie:
+  Przycisk #audioToggleBtn na górnym pasku pozwala włączyć/wyłączyć dźwięki w dowolnej chwili.
+
+1.10. PODŁĄCZENIE BAZY DANYCH (POSTGRESQL / MYSQL) I REST API
+--------------------------------------------------------------------------------
+- Gdzie jest schemat bazy:
+  Plik: database/schema.sql (gotowe zapytania CREATE TABLE dla users, maps, lineups).
+- Gdzie przełączyć tryb w kodzie JavaScript:
+  Plik: js/services/storageService.js:
+  Zmień w obiekcie CONFIG:
+    USE_REMOTE_API: true,
+    API_BASE_URL: 'http://localhost:3000/api'
+  Gdy flaga jest włączona, StorageService wysyła zapytania fetch() do Twojego backendu:
+    GET    /api/lineups      (pobranie wszystkich rzutów)
+    POST   /api/lineups      (zapis nowego rzutu)
+    PUT    /api/lineups/:id  (zmiana statusu PENDING -> APPROVED / REJECTED)
+    DELETE /api/lineups/:id  (usunięcie rzutu)
+  Gdy flaga jest wyłączona (false), aplikacja działa offline na localStorage + seedLineups.js.
+
+1.11. BUDOWANIE SKOMPILOWANEGO PLIKU js/bundle.js (DLA DWUKLIKU Z DYSKU)
+--------------------------------------------------------------------------------
+- Po co istnieje js/bundle.js:
+  Nowoczesne przeglądarki blokują import modułów ES6 (import/export), gdy plik HTML jest
+  otwierany bezpośrednio z dysku (protokół file:///) ze względów bezpieczeństwa CORS.
+  Plik js/bundle.js łączy wszystkie moduły w jeden autonomiczny skrypt. Dzięki temu:
+  * Aplikacja działa perfekcyjnie przy zwykłym dwukliku na index.html w Windowsie!
+  * Aplikacja działa tak samo dobrze na serwerze lokalnym (start_server.bat).
+- Jak zaktualizować bundle.js po edycji plików modularnych:
+  Wpisz w terminalu:
+    node scripts/build-bundle.js
+
+
+================================================================================
+2. SZCZEGÓŁOWY PRZEGLĄD PLIKÓW I METOD
+================================================================================
+
+--------------------------------------------------------------------------------
+2.1. KATALOG js/models/ (MODELE DOMENOWE ZGODNE Z DIAGRAMEM UML)
+--------------------------------------------------------------------------------
+
+A) js/models/enums.js
+   Opis: Definiuje typy wyliczeniowe (Enums) zamrożone przez Object.freeze.
+   - TrowType:
+     * STAND: 0          - Rzut z miejsca (stojąc)
+     * JUMPTHROW: 1      - Rzut ze skokiem (podstawowy mechanizm CS2)
+     * RUN_JUMPTHROW: 2  - Rzut z rozbiegu i skoku
+   - Status:
+     * PENDING: 0        - Zgłoszony przez gracza, oczekuje na weryfikację
+     * APPROVED: 1       - Zatwierdzony przez Administratora (widoczny publicznie)
+     * REJECTED: 2       - Odrzucony przez Administratora
+   - Role:
+     * GUEST: 0          - Gość (tylko przeglądanie)
+     * USER: 1           - Zalogowany użytkownik (możliwość dodawania własnych lineupów)
+     * ADMIN: 2          - Administrator (pełna moderacja, zatwierdzanie/odrzucanie)
+   - Słowniki pomocnicze:
+     * ThrowTypeLabels, StatusLabels, RoleLabels - etykiety tekstowe i ikony do UI.
+
+B) js/models/Lineup.js
+   Opis: Klasa reprezentująca pojedynczy taktyczny rzut granatu dymnego.
+   - Stała:
+     * BLACK_PLACEHOLDER = 'assets/images/black_placeholder.png'
+   - Konstruktor: Lineup(params)
+     * id, mapId, userId, title, startX, startY, endX, endY, videoURL,
+       crosshairImageUrl, standingImageUrl, landingImageUrl, throwType,
+       description, status, createdAt, side ('T'/'CT'), site ('MID'/'A'/'B'),
+       steps (kroki wykonania), bindRecommendation (bind jumpthrow).
+   - Metody:
+     * isUsingBlackPlaceholder(imageType): zwraca true, jeśli dla danego kroku użyto czarnego zdjęcia zastępczego.
+     * save(): zapisuje bieżącą instancję w bazie / localStorage (zgodnie z UML save(): void).
+     * updateSatus(newStatus): aktualizuje status moderacji (zgodnie z UML updateSatus(status: Status): void).
+     * updateStatus(newStatus): alias metody updateSatus.
+     * delete(): usuwa lineup z pamięci (zgodnie z UML delete(): void).
+
+C) js/models/Mapa.js
+   Opis: Klasa reprezentująca mapę turniejową Counter-Strike 2.
+   - Konstruktor: Mapa(params)
+     * id, name (np. 'de_ancient'), displayName (np. 'Ancient'),
+       radarImageUrl (np. 'mapy/ancient.png'), logoImageUrl (np. 'mapy/ancient_logo.png'),
+       activePool (boolean), description (tekst).
+   - Metody statyczne:
+     * Mapa.getRadars(): zwraca listę wszystkich 7 map przygotowanych w projekcie (zgodnie z UML getRadars(): List<Map>).
+
+D) js/models/User.js
+   Opis: Klasa użytkownika i uprawnień sesji.
+   - Konstruktor: User(params)
+     * id, email, nickname, passwordHash, role, createdAt.
+   - Metody:
+     * User.register(userData): rejestracja nowego konta.
+     * User.login(email, password): symulacja logowania i generowania tokenu.
+     * User.logout(): wylogowanie z sesji.
+     * isAdmin(): sprawdza, czy użytkownik ma uprawnienia Role.ADMIN.
+
+E) js/models/LineupManager.js
+   Opis: Główny menedżer kolekcji lineupów (zgodny z diagramem UML).
+   - Konstruktor: Lineup_Manager(initialLineups)
+     * Przechowuje tablicę this.lineups.
+   - Metody:
+     * getLineupsByMap(mapId, filterOptions, currentUser): filtruje rzuty dla danej mapy.
+       Uwzględnia stronę (T/CT), strefę (MID/A/B), typ rzutu oraz uprawnienia użytkownika
+       (zwykły gracz widzi zatwierdzone + własne oczekujące; administrator widzi wszystkie).
+     * searchLineups(query): wyszukiwarka pełnotekstowa (po tytule, opisie, strefie).
+     * verifyLineup(lineupId, newStatus, actingUser): metoda zatwierdzania/odrzucania rzutów przez Administratora (zgodnie z UML verifyLineup(lineupId, newStatus): void).
+     * getLineupById(id): pobiera pojedynczy lineup po identyfikatorze.
+     * addLineup(lineup): dodaje nowy rzut i zapisuje go w repozytorium.
+     * deleteLineup(id): usuwa rzut z kolekcji.
+
+--------------------------------------------------------------------------------
+2.2. KATALOGI js/services/ ORAZ js/data/
+--------------------------------------------------------------------------------
+
+A) js/services/storageService.js
+   Opis: Warstwa dostępu do danych (Data Access Layer) z przełącznikiem LocalStorage <-> REST API.
+   - Obiekt konfiguracyjny:
+     * CONFIG.USE_REMOTE_API (boolean) - flaga aktywacji zewnętrznej bazy danych.
+     * CONFIG.API_BASE_URL (string) - bazowy adres backendu (np. http://localhost:3000/api).
+   - Metody statyczne:
+     * loadLineups(): asynchroniczne pobranie danych z API lub połączenie seedLineups z localStorage.
+     * persistLineup(lineup): zapis nowego rzutu (POST / PUT do bazy danych lub localStorage).
+     * deleteLineup(id): usunięcie rzutu (DELETE do API lub localStorage).
+     * getMaps(): pobranie map z Mapa.getRadars().
+     * getCurrentUser(): pobranie aktualnego użytkownika sesji i zapisanej roli.
+     * setCurrentUserRole(role): zmiana i zapamiętanie roli testowej (GUEST, USER, ADMIN).
+
+B) js/services/audioService.js
+   Opis: Generator efektów dźwiękowych w stylu CS2 oparty o Web Audio API.
+   - Metody obiektu sound:
+     * init(): inicjalizacja AudioContext po pierwszej interakcji użytkownika.
+     * playHover(): krótki, subtelny ton najechania kursorem myszy na kartę/przycisk.
+     * playSelect(): dwutonowy dźwięk wyboru opcji / kliknięcia w menu CS2.
+     * playBack(): ton powrotu do poprzedniego ekranu.
+     * playSmokeClick(): symulacja syku otwierającego się granatu dymnego (generator szumu).
+     * toggleMute(): globalne wyciszenie / włączenie dźwięków interfejsu.
+
+C) js/data/seedLineups.js
+   Opis: Predefiniowana baza zweryfikowanych lineupów dla mapy Ancient.
+   - Zawiera 4 autentyczne smoke'i stworzone na bazie zrzutów ekranu od użytkownika:
+     * ID 301: Ancient: Smoke Drzwi na Mid z T-Spawn (T-Start)
+     * ID 302: Ancient: Smoke na Cave z Ruins (Wejście na B)
+     * ID 303: Ancient: Smoke na B Elbow ze spawnu CT (Pozycja 1)
+     * ID 304: Ancient: Smoke na Głębokie Elbow (Elbow 2) ze spawnu CT
+   - Na pozostałych mapach nie ma fikcyjnych strzałek ani wymyślonych screenów, dopóki zespół
+     nie dostarczy do nich kolejnych autentycznych zdjęć z gry.
+
+--------------------------------------------------------------------------------
+2.3. GŁÓWNY KONTROLER APLIKACJI (js/app.js)
+--------------------------------------------------------------------------------
+
+A) Funkcje i obiekty pomocnicze:
+   - MAP_LOGOS: zamrożony słownik łączący nazwy i ID map ze ścieżkami do mapy/*_logo.png.
+   - getMapLogo(mapItem): bezpieczna funkcja zwracająca poprawny plik logo mapy.
+
+B) Klasa CS2LineupApp:
+   Zarządza całym cyklem życia strony, zdarzeniami DOM, stanem radaru i modalami.
+   - Pola instancji:
+     * this.maps: tablica map.
+     * this.lineupManager: instancja menedżera Lineup_Manager.
+     * this.currentUser: aktualnie zalogowany użytkownik (User).
+     * this.currentMap: aktualnie otwarta mapa na radarze (Mapa).
+     * this.activeLineup: aktualnie otwarty lineup w oknie inspekcji (Lineup).
+     * this.currentScreenTab: aktywny krok podglądu ('crosshair' / 'standing' / 'landing').
+     * this.filters: wybrane filtry radaru ({ side, site, throwType }).
+     * this.zoomState: stan powiększenia i przesuwania ({ scale, translateX, translateY, isPanning... }).
+     * this.pickingState: stan interaktywnego wskazywania punktów na radarze ({ active, step, startX, startY, endX, endY }).
+   - Metody:
+     * init(): główna inicjalizacja po załadowaniu drzewa DOM.
+     * setupEventListeners(): rejestracja wszystkich zdarzeń myszy, klawiatury i formularzy.
+     * setupFilterButtons(containerId, attrName, callback): konfiguracja przycisków filtrujących.
+     * setupRoleSwitcher(): obsługa przełącznika ról testowych (GUEST / USER / ADMIN).
+     * updateAdminVisibility(): aktualizacja licznika oczekujących zgłoszeń przy zakładce Moderacji.
+     * switchView(viewId): przełączanie widoków (menu główne, radar, moderacja, architektura).
+     * renderMapsGrid(filteredLineups): budowanie kafelków map z oficjalnymi logotypami w menu.
+     * handleGlobalSearch(query): obsługa wyszukiwarki smoke'ów na stronie głównej.
+     * openMapRadar(mapItem): otwarcie widoku radaru dla wybranej mapy i wyzerowanie zoomu.
+     * renderRadarMarkers(): renderowanie wektorowych linii SVG oraz pinów startu i lądowania na radarze.
+     * renderSidebarList(): generowanie listy lineupów w prawym bocznym panelu radaru.
+     * adjustZoom(delta), resetZoom(), updateRadarTransform(): obsługa przybliżania i przesuwania mapy.
+     * openLineupModal(lineup), closeLineupModal(): otwieranie i zamykanie okna szczegółów smoke'a.
+     * setScreenTab(tabType): przełączanie perspektyw (1. Gdzie stanąć -> 2. Gdzie rzucić -> 3. Jak ląduje).
+     * renderLineupModal(lineup): uzupełnienie danych tekstowych, bindu i kroków rzutu w modalu.
+     * updateModalScreenImage(): załadowanie odpowiedniego zrzutu ekranu lub czarnego placeholderu.
+     * handleScreenshotUpload(file): wgranie nowego zrzutu ekranu z poziomu okna inspekcji.
+     * populateAddLineupMapSelect(): uzupełnienie listy map w formularzu dodawania.
+     * openAddLineupModal(), closeAddLineupModal(): otwieranie i zamykanie formularza dodawania.
+     * handleAddNewLineup(): asynchroniczny zapis nowego rzutu (z odczytem plików graficznych i statusem PENDING).
+     * renderAdminTable(): budowanie tabeli w panelu moderacji Administratora z przyciskami Zatwierdź / Odrzuć.
+
+--------------------------------------------------------------------------------
+2.4. PLIKI WIDOKU I STYLÓW (index.html, style.css)
+--------------------------------------------------------------------------------
+
+A) index.html
+   - <header class="cs2-topbar">: górny pasek CS2, logo gry, zakładki widoków, przełącznik dźwięku, ranga gracza i selektor ról testowych (#roleSwitcher).
+   - <section id="main-menu-view">: widok menu głównego CS2, wyszukiwarka globalna (#globalSearchInput), siatka kart map (#mapsGridContainer), baner sub-tick i bindu jumpthrow.
+   - <section id="radar-view">: widok radaru, pasek filtrów (#sideFilterGroup, #siteFilterGroup, #throwTypeFilterGroup), obszar mapy z góry (#radarViewport, #radarStage), nakładka SVG (#radarSvgOverlay), baner trybu wskazywania punktów (#radarPickingBanner), kontrolki zoomu, boczna lista smoke'ów (#sidebarLineupsList).
+   - <section id="admin-view">: panel moderacji Administratora (#adminTableBody) zgodny z metodą verifyLineup().
+   - <section id="architecture-view">: podgląd diagramu klas UML oraz gotowego schematu SQL.
+   - <div id="lineupDetailModal">: modal 3 kroków inspekcji rzutu ze zrzutami z gry, ostrzeżeniem o czarnym placeholderze (#placeholderNoticeBox) i polem dropzone (#uploadDropzone).
+   - <div id="addLineupModal">: modal formularza dodawania nowego rzutu z przyciskiem wskazywania pozycji na radarze (#pickCoordsOnRadarBtn) oraz polami wyboru zrzutów z gry.
+
+B) style.css
+   - Zmienne CSS (:root): kolory CS2 (--cs2-gold: #de9b35, --cs2-t-orange: #d97724, --cs2-ct-blue: #3880c9, ciemne tła grafitowe, czcionki CS2).
+   - .map-card-cs2, .map-card-preview, .map-card-bg-blur, .map-logo-img: stylistyka kafelków z logo map w menu głównym.
+   - .trajectory-path, .trajectory-path.is-pending: wektorowe linie lotu granatu (cienka linia 0.35, animacja dashFlow, wyróżnienie żółtym kolorem dla statusu PENDING).
+   - .pin-thrower, .pin-smoke, .pin-tooltip: stylistyka znaczników gracza i chmury dymu.
+   - .radar-picking-banner: pływający taktyczny baner trybu wskazywania punktów na radarze.
+   - .admin-table, .btn-approve, .btn-reject: tabela moderacji Administratora.
+
+--------------------------------------------------------------------------------
+2.5. SERWER, SKRYPTY I BAZA DANYCH
+--------------------------------------------------------------------------------
+
+A) server.py
+   - Wielowątkowy serwer HTTP w Pythonie oparty o socketserver.ThreadingTCPServer.
+   - Wymusza nagłówki Cache-Control: no-store, no-cache, must-revalidate, dzięki czemu
+     przeglądarka nigdy nie buforuje starych plików JavaScript ani grafik.
+   - Domyślnie serwuje stronę pod adresem: http://localhost:8000.
+
+B) start_server.bat
+   - Skrypt wsadowy Windows (.bat), który pozwala uruchomić lokalny serwer jednym dwuklikiem.
+
+C) scripts/build-bundle.js
+   - Narzędzie w Node.js, które czyta wszystkie pliki modularne z js/models/, js/services/,
+     js/data/ i js/app.js, usuwa instrukcje import/export i generuje gotowy js/bundle.js.
+   - Zapewnia 100% kompatybilność z bezpośrednim uruchamianiem przez dwuklik na index.html (file:///).
+
+D) database/schema.sql
+   - Gotowy skrypt SQL dla PostgreSQL / MySQL / SQLite tworzący tabele:
+     * users (id, email, password_hash, nickname, role, created_at)
+     * maps (id, name, display_name, radar_image_url, logo_image_url, active_pool, description)
+     * lineups (id, map_id, user_id, title, start_x, start_y, end_x, end_y, crosshair_image_url,
+       standing_image_url, landing_image_url, throw_type, description, status, side, site...)
+
+E) database/README_DATABASE.md
+   - Przewodnik dla zespołu programistów wyjaśniający jak uruchomić bazę danych
+     oraz gotowe kody źródłowe prostego backendu w Node.js (Express) i Pythonie (FastAPI).
+
+
+================================================================================
+KONIEC DOKUMENTU - CS2 TACTICAL LINEUPS
+================================================================================

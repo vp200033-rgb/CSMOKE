@@ -31,6 +31,9 @@
       <button class="nav-tab-btn" data-target-view="admin-view" id="tabModeration">
         <span>🛡️</span> MODERACJA (ADMIN)
       </button>
+      <button class="nav-tab-btn" data-target-view="users-view" id="tabUsers" style="display: none;">
+        <span>👥</span> UŻYTKOWNICY (ADMIN)
+      </button>
     </nav>
 
     <div class="user-panel-section">
@@ -159,6 +162,24 @@
             <button class="zoom-btn" id="zoomInBtn" title="Przybliż">+</button>
             <button class="zoom-btn" id="zoomOutBtn" title="Oddal">-</button>
             <button class="zoom-btn" id="zoomResetBtn" title="Resetuj pozycję">↺</button>
+            <button class="zoom-btn" id="calibToggleBtn" title="Kalibracja mapy (admin)" style="display:none;">📐</button>
+          </div>
+
+
+          <!-- Panel kalibracji mapy (admin): pary "getpos z gry" + "kliknięcie na mapie" -->
+          <div id="calibPanel" style="display:none; position:absolute; top:12px; right:12px; width:310px; z-index:60; background:rgba(13,17,23,0.96); border:1px solid var(--cs2-gold); border-radius:6px; padding:12px; font-size:12px; color:#fff;" onmousedown="event.stopPropagation()" onwheel="event.stopPropagation()">
+            <div style="font-family:var(--cs2-font-heading); color:var(--cs2-gold); margin-bottom:6px;">📐 KALIBRACJA MAPY <span id="calibMapName"></span></div>
+            <div style="color:var(--cs2-text-dim); margin-bottom:8px; line-height:1.4;">Stań w znanym miejscu w grze, wpisz <code>getpos</code> i wklej linię poniżej. Potem kliknij to samo miejsce na mapie. Zrób 3-4 punkty daleko od siebie.</div>
+            <textarea id="calibGetposInput" rows="2" placeholder="setpos 123.4 -567.8 12.0;setang 10.2 85.3 0.0" style="width:100%; background:#0a0e14; border:1px solid var(--cs2-border-light); color:#fff; padding:6px; border-radius:4px; font-size:11px;"></textarea>
+            <div id="calibStatus" style="margin:6px 0; min-height:30px; color:var(--cs2-text-dim);"></div>
+            <div id="calibPointsList" style="max-height:110px; overflow-y:auto; margin-bottom:6px;"></div>
+            <div id="calibResult" style="margin-bottom:8px;"></div>
+            <div style="display:flex; flex-wrap:wrap; gap:6px;">
+              <button type="button" class="back-to-menu-btn" id="calibSaveBtn" style="padding:4px 10px; font-size:11px; border-color:#2ecc71; color:#2ecc71;" disabled>Zapisz</button>
+              <button type="button" class="back-to-menu-btn" id="calibResetBtn" style="padding:4px 10px; font-size:11px;">Wyczyść punkty</button>
+              <button type="button" class="back-to-menu-btn" id="calibExportBtn" style="padding:4px 10px; font-size:11px;">Kopiuj JSON</button>
+              <button type="button" class="back-to-menu-btn" id="calibCloseBtn" style="padding:4px 10px; font-size:11px;">Zamknij</button>
+            </div>
           </div>
 
           <!-- Baner trybu wskazywania współrzędnych rzutu na radarze -->
@@ -207,6 +228,43 @@
         </thead>
         <tbody id="adminTableBody">
           <!-- Dynamicznie generowane wiersze moderacji -->
+        </tbody>
+      </table>
+    </section>
+
+    <!-- WIDOK 4: ZARZĄDZANIE UŻYTKOWNIKAMI (ADMIN) -->
+    <section class="view-section admin-view-container" id="users-view">
+      <div class="menu-hero-header">
+        <div>
+          <h2>👥 ZARZĄDZANIE KONTAMI <span>(ADMIN)</span></h2>
+          <p>Dodawaj konta graczy i administratorów, zmieniaj role, resetuj hasła i usuwaj użytkowników.</p>
+        </div>
+      </div>
+
+      <form id="addUserForm" class="users-add-form">
+        <input type="text" id="newUserNick" placeholder="Nick" maxlength="40">
+        <input type="email" id="newUserEmail" placeholder="E-mail" required>
+        <input type="password" id="newUserPassword" placeholder="Hasło (min. 4 znaki)" required minlength="4">
+        <select id="newUserRole" class="user-role-select">
+          <option value="1">🎖️ USER</option>
+          <option value="2">👑 ADMIN</option>
+        </select>
+        <button type="submit" class="map-action-btn" style="background: var(--cs2-gold); color: #0d1117;">+ Dodaj konto</button>
+      </form>
+
+      <table class="admin-table">
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Nick</th>
+            <th>E-mail</th>
+            <th>Rola</th>
+            <th>Lineupy</th>
+            <th>Akcje</th>
+          </tr>
+        </thead>
+        <tbody id="usersTableBody">
+          <!-- Dynamicznie generowane wiersze użytkowników -->
         </tbody>
       </table>
     </section>
@@ -305,6 +363,15 @@
             </div>
           </div>
 
+          <!-- Teleport na pozycję rzutu (serwer treningowy z sv_cheats 1) -->
+          <div class="detail-section" id="modalSetposSection" style="display:none;">
+            <h4>TELEPORT NA POZYCJĘ (sv_cheats 1)</h4>
+            <div class="copy-bind-card">
+              <code id="modalSetposCode" style="color: #2ecc71; font-size: 12px; word-break: break-all;"></code>
+              <button class="copy-bind-btn" id="copySetposBtn">KOPIUJ</button>
+            </div>
+          </div>
+
           <!-- Panel moderacji wewnątrz modalu (zgodnie z verifyLineup z diagramu UML) -->
           <div class="admin-verification-box" id="modalAdminBox">
             <div>
@@ -383,9 +450,27 @@
           </div>
         </div>
 
-        <!-- WSKAZANIE POZYCJI NA MAPIE - jedyna metoda ustawiania współrzędnych -->
+        <!-- POZYCJE Z GRY: wklej wynik komendy getpos (zalecane, dokładne) -->
+        <div style="background: rgba(88,166,255,0.07); border: 1px solid #58a6ff; border-radius: 6px; padding: 14px;">
+          <div style="font-family: var(--cs2-font-heading); font-size: 12px; color: #58a6ff; margin-bottom: 8px;">🎮 WKLEJ POZYCJE Z GRY (komenda <code>getpos</code> w konsoli)</div>
+          <label style="font-size: 11px; color: var(--cs2-gold); display: block; margin-bottom: 4px;">1. Pozycja stania (stań w miejscu rzutu i wpisz getpos):</label>
+          <textarea id="newLineupStartGetpos" rows="2" placeholder="setpos 123.4 -567.8 12.0;setang 10.2 85.3 0.0" style="width: 100%; background: #0a0e14; border: 1px solid var(--cs2-border-light); color: #fff; padding: 8px; border-radius: 4px; font-size: 11px; margin-bottom: 8px;"></textarea>
+          <label style="font-size: 11px; color: var(--cs2-gold); display: block; margin-bottom: 4px;">2. Punkt lądowania smoke'a (getpos stojąc w środku dymu):</label>
+          <textarea id="newLineupEndGetpos" rows="2" placeholder="setpos 456.7 -321.0 8.0;setang 0.0 0.0 0.0" style="width: 100%; background: #0a0e14; border: 1px solid var(--cs2-border-light); color: #fff; padding: 8px; border-radius: 4px; font-size: 11px;"></textarea>
+          <div id="getposStatus" style="font-size: 12px; color: var(--cs2-text-dim); margin-top: 8px; min-height: 18px; line-height: 1.4;"></div>
+          <div id="coordPreviewWrap" style="display:none; margin-top:8px; position:relative; width:100%; max-width:300px; aspect-ratio:1/1; margin-left:auto; margin-right:auto; border:1px solid var(--cs2-border-light); background:#080b0f; overflow:hidden;">
+            <img id="coordPreviewImg" src="" alt="Podgląd pozycji" style="position:absolute; inset:0; width:100%; height:100%; object-fit:fill;">
+            <svg id="coordPreviewSvg" viewBox="0 0 100 100" preserveAspectRatio="none" style="position:absolute; inset:0; width:100%; height:100%;">
+              <line id="coordPreviewLine" x1="0" y1="0" x2="0" y2="0" stroke="#f39c12" stroke-width="0.6" stroke-dasharray="1.5 1"></line>
+            </svg>
+            <div id="coordPreviewStart" style="position:absolute; width:10px; height:10px; margin:-5px 0 0 -5px; border-radius:50%; background:#2ecc71; border:2px solid #fff;" title="Pozycja stania"></div>
+            <div id="coordPreviewEnd" style="position:absolute; width:10px; height:10px; margin:-5px 0 0 -5px; border-radius:50%; background:#58a6ff; border:2px solid #fff;" title="Lądowanie"></div>
+          </div>
+        </div>
+
+        <!-- WSKAZANIE POZYCJI NA MAPIE - metoda zapasowa (gdy mapa nie jest skalibrowana) -->
         <div style="background: rgba(222,155,53,0.07); border: 1px solid var(--cs2-gold); border-radius: 6px; padding: 14px;">
-          <div style="font-family: var(--cs2-font-heading); font-size: 12px; color: var(--cs2-gold); margin-bottom: 10px;">📍 WSKAŻ POZYCJE NA MAPIE (WYMAGANE)</div>
+          <div style="font-family: var(--cs2-font-heading); font-size: 12px; color: var(--cs2-gold); margin-bottom: 10px;">📍 ALTERNATYWA: WSKAŻ POZYCJE KLIKAJĄC NA MAPIE</div>
           <div id="coordsStatusDisplay" style="font-size: 12px; color: var(--cs2-text-dim); margin-bottom: 10px; min-height: 36px;">
             <span id="coordsStatusText">Kliknij przycisk poniżej, aby otworzyć mapę i wskazać punkt rzutu oraz lądowania smoke'a.</span>
           </div>
@@ -514,6 +599,6 @@
   </div>
 
   <!-- Główny skrypt aplikacji (działa na serwerze http:// oraz bezbłędnie po dwukliku z dysku file:///) -->
-  <script src="js/bundle.js?v=20261119_02"></script>
+  <script src="js/bundle.js?v=20261203_02"></script>
 </body>
 </html>

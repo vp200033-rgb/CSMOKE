@@ -1551,3 +1551,28 @@ body {
     grid-template-columns: 1fr;
   }
 }
+
+/* ============================================================================
+   PANEL UŻYTKOWNIKÓW (ADMIN)
+   ============================================================================ */
+.users-add-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0 0 20px;
+  padding: 14px;
+  background: rgba(255, 255, 255, 0.02);
+  border: 1px solid var(--cs2-border);
+  border-radius: 4px;
+}
+.users-add-form input,
+.user-role-select {
+  background: #0a0e14;
+  border: 1px solid var(--cs2-border-light);
+  color: #fff;
+  padding: 9px 10px;
+  border-radius: 4px;
+  font-size: 13px;
+}
+.users-add-form input { flex: 1 1 160px; min-width: 140px; }
+.user-role-select:disabled { opacity: 0.5; cursor: not-allowed; }
