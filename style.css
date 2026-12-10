@@ -3,22 +3,20 @@
    Stylizacja nawiązująca 1:1 do interfejsu (UI) gry Counter-Strike 2
    ========================================================================== */
 
-@import url('https://fonts.googleapis.com/css2?family=Chakra+Petch:ital,wght@0,400;0,500;0,600;0,700;1,600&family=Rajdhani:wght@500;600;700&family=Inter:wght@400;500;600&display=swap');
-
 :root {
   --cs2-bg-darkest: #0a0d11;
   --cs2-bg-dark: #0f141b;
   --cs2-bg-panel: rgba(18, 24, 33, 0.88);
   --cs2-bg-card: rgba(24, 31, 42, 0.75);
   --cs2-bg-card-hover: rgba(35, 45, 60, 0.9);
-  
+
   --cs2-gold: #de9b35;
   --cs2-gold-light: #f5b74f;
   --cs2-gold-glow: rgba(222, 155, 53, 0.35);
-  
+
   --cs2-t-orange: #d97724;
   --cs2-t-glow: rgba(217, 119, 36, 0.4);
-  
+
   --cs2-ct-blue: #3880c9;
   --cs2-ct-glow: rgba(56, 128, 201, 0.4);
 
@@ -33,9 +31,9 @@
   --cs2-text-muted: #8b97a7;
   --cs2-text-dim: #5c6878;
 
-  --cs2-font-heading: 'Chakra Petch', sans-serif;
-  --cs2-font-tactical: 'Rajdhani', sans-serif;
-  --cs2-font-body: 'Inter', sans-serif;
+  --cs2-font-heading: Arial, sans-serif;
+  --cs2-font-tactical: Arial, sans-serif;
+  --cs2-font-body: Arial, sans-serif;
 
   --cs2-transition-fast: 0.15s ease;
   --cs2-transition-normal: 0.25s cubic-bezier(0.16, 1, 0.3, 1);
@@ -47,9 +45,20 @@
   padding: 0;
 }
 
+html,
+body,
+button,
+input,
+select,
+textarea,
+code,
+pre {
+  font-family: Arial, sans-serif;
+}
+
 body {
   background-color: var(--cs2-bg-darkest);
-  background-image: 
+  background-image:
     radial-gradient(circle at 50% 0%, rgba(35, 48, 66, 0.4) 0%, transparent 60%),
     radial-gradient(circle at 100% 100%, rgba(222, 155, 53, 0.05) 0%, transparent 40%),
     linear-gradient(180deg, #0e131a 0%, #080b0e 100%);
@@ -99,19 +108,11 @@ body {
 }
 
 .cs2-logo-emblem {
-  width: 36px;
-  height: 36px;
-  background: linear-gradient(135deg, var(--cs2-gold-light), var(--cs2-gold));
-  clip-path: polygon(15% 0%, 100% 0%, 85% 100%, 0% 100%);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-family: var(--cs2-font-heading);
-  font-weight: 700;
-  font-size: 18px;
-  color: #0b0e12;
-  text-shadow: 0 1px 2px rgba(255, 255, 255, 0.3);
-  box-shadow: 0 0 15px var(--cs2-gold-glow);
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+  display: block;
+  flex-shrink: 0;
 }
 
 .brand-title-group h1 {
@@ -192,25 +193,6 @@ body {
   gap: 16px;
 }
 
-.audio-toggle-btn {
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid var(--cs2-border);
-  color: var(--cs2-text-muted);
-  padding: 6px 12px;
-  border-radius: 4px;
-  cursor: pointer;
-  font-size: 13px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  transition: var(--cs2-transition-fast);
-}
-
-.audio-toggle-btn:hover {
-  border-color: var(--cs2-gold);
-  color: #fff;
-}
-
 .cs2-player-card {
   display: flex;
   align-items: center;
@@ -229,7 +211,9 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 20px;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--cs2-gold);
   border: 1px solid var(--cs2-border-light);
 }
 
@@ -335,7 +319,7 @@ body {
   width: 100%;
   background: rgba(18, 24, 33, 0.8);
   border: 1px solid var(--cs2-border-light);
-  padding: 10px 14px 10px 36px;
+  padding: 10px 14px;
   color: #fff;
   font-family: var(--cs2-font-body);
   font-size: 13px;
@@ -383,7 +367,7 @@ body {
   transform: translateY(-4px) scale(1.01);
   border-color: var(--cs2-gold);
   background: var(--cs2-bg-card-hover);
-  box-shadow: 0 12px 32px rgba(222, 155, 53, 0.15), 0 4px 12px rgba(0,0,0,0.5);
+  box-shadow: 0 12px 32px rgba(222, 155, 53, 0.15), 0 4px 12px rgba(0, 0, 0, 0.5);
 }
 
 .map-card-preview {
@@ -573,7 +557,7 @@ body {
 }
 
 .bind-command {
-  font-family: monospace;
+  font-family: Arial, sans-serif;
   font-size: 12px;
   color: #58a6ff;
   user-select: all;
@@ -699,7 +683,7 @@ body {
   flex: 1;
   position: relative;
   background: #080b0f;
-  background-image: 
+  background-image:
     linear-gradient(rgba(255, 255, 255, 0.02) 1px, transparent 1px),
     linear-gradient(90deg, rgba(255, 255, 255, 0.02) 1px, transparent 1px);
   background-size: 40px 40px;
@@ -765,6 +749,7 @@ body {
   from {
     stroke-dashoffset: 5;
   }
+
   to {
     stroke-dashoffset: 0;
   }
@@ -836,9 +821,12 @@ body {
 }
 
 @keyframes smokePulse {
-  0%, 100% {
+
+  0%,
+  100% {
     box-shadow: 0 0 8px rgba(154, 174, 196, 0.4);
   }
+
   50% {
     box-shadow: 0 0 18px rgba(222, 155, 53, 0.7);
   }
@@ -886,8 +874,15 @@ body {
 }
 
 @keyframes bannerFadeIn {
-  from { opacity: 0; transform: translate(-50%, -10px); }
-  to { opacity: 1; transform: translate(-50%, 0); }
+  from {
+    opacity: 0;
+    transform: translate(-50%, -10px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
 }
 
 .pending-count-badge {
@@ -1124,6 +1119,7 @@ body {
     opacity: 0;
     transform: scale(0.95) translateY(10px);
   }
+
   to {
     opacity: 1;
     transform: scale(1) translateY(0);
@@ -1540,13 +1536,16 @@ body {
   .modal-body-content {
     grid-template-columns: 1fr;
   }
+
   .radar-main-workspace {
     flex-direction: column;
   }
+
   .radar-lineup-sidebar {
     width: 100%;
     height: 250px;
   }
+
   .tactical-cs2-banner {
     grid-template-columns: 1fr;
   }
