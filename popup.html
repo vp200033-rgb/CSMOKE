@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=\, initial-scale=1.0">
+    <title>Doc</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:ital,wght@0,300;0,400;0,500;0,600;0,700;1,300;1,400;1,500;1,600;1,700&display=swap" rel="stylesheet">
+    <style>
+        .popup {
+        position: fixed;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%); 
+        background: linear-gradient(90deg, rgba(22, 30,42,0.95) 0%, rgba(35,46,64,0.9)100%);
+        border: 2px solid rgba(255,255, 255,0.16);
+        box-shadow: 0 4px 15px rgba(0, 0, 0, 0.2); 
+        padding: 35px 25px 25px 25px;
+        z-index: 9999; 
+        font-family: 'Chakra Petch', sans-serif;
+        font-weight: 600;
+        font-style: italic;
+        color: white;
+        border-radius: 7px;
+    }
+
+    .zamknij {
+        position: absolute;
+        top: 8px;
+        left: 10px; 
+        background: #de9b35;
+        border: none;
+        font-size: 16px;
+        font-weight: bold;
+        cursor: pointer;
+    }
+    .blokada {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.55);
+      z-index: 9998;
+    }
+    .zamknij:hover {
+        background-color:  #8a6021;
+
+
+    }
+    </style>
+</head>
+<body>
+    <div class="blokada"></div>
+        <div class="popup" id="mojPopup">
+            <button class="zamknij" onclick="document.getElementById('mojPopup').style.display='none'">X</button>
+            <p>Jeżeli podoba ci się nasze repo udostepnij!!</p>
+        </div>
+    </div>
+</body>
+</html>
