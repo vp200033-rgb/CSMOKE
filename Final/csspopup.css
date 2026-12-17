@@ -1,0 +1,36 @@
+ .popup {
+        position: fixed;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%); 
+        background: linear-gradient(90deg, rgba(22, 30,42,0.95) 0%, rgba(35,46,64,0.9)100%);
+        border: 2px solid rgba(255,255, 255,0.16);
+        box-shadow: 0 4px 15px rgba(0, 0, 0, 0.2); 
+        padding: 35px 25px 25px 25px;
+        z-index: 9999; 
+        font-family: 'Chakra Petch', sans-serif;
+        font-weight: 600;
+        font-style: italic;
+        color: white;
+        border-radius: 7px;
+    }
+
+    .zamknij {
+        position: absolute;
+        top: 8px;
+        left: 10px; 
+        background: #de9b35;
+        border: none;
+        font-size: 16px;
+        font-weight: bold;
+        cursor: pointer;
+    }
+    .blokada {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.55);
+      z-index: 9998;
+    }
+    .zamknij:hover {
+        background-color:  #8a6021;
+    }
